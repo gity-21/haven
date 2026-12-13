@@ -9,6 +9,19 @@ import { el } from './elements';
 import { escapeHtml, linkify, formatDiscordDate, formatDateSeparator, clientSanitize } from './utils';
 import { encryptMessage, decryptMessage, getE2EEReadyPromise } from './e2ee';
 import { showToast } from './ui/toast';
+import type { OnlineUser } from '../types/socket-events';
+
+// Cached audio instances — avoids creating new Audio DOM elements + HTTP requests per notification
+let _cachedNotificationAudio: HTMLAudioElement | null = null;
+function playNotificationSound(): void {
+    try {
+        if (!_cachedNotificationAudio) {
+            _cachedNotificationAudio = new Audio('assets/notification.mp3');
+        }
+        _cachedNotificationAudio.currentTime = 0;
+        _cachedNotificationAudio.play().catch(() => {});
+    } catch (_e) { /* audio not available */ }
+}
 
 // ── Durum fonksiyonu ──
 
@@ -41,7 +54,7 @@ export function buildReactionsHtml(messageId: number | string, reactionsStr: str
     return entries.map(([emoji, users]) => {
         const isMineReaction = users.includes(state.nickname);
         const tooltipAvatars = users.slice(0, 5).map(uname => {
-            const userInfo = state.users.find((u: any) => u.username === uname);
+            const userInfo = state.users.find((u: OnlineUser) => u.username === uname);
             if (userInfo && userInfo.profilePic) {
                 return `<img src="${userInfo.profilePic}" alt="${escapeHtml(uname)}" title="${escapeHtml(uname)}" style="width:20px;height:20px;border-radius:50%;border:1.5px solid rgba(255,255,255,0.15);object-fit:cover;flex-shrink:0;">`;
             }
@@ -353,10 +366,10 @@ export function appendMessage(msg: ChatMessage): void {
 
                 rowDiv.appendChild(createHoverToolbar(msg, !!isMine));
                 contentDiv.appendChild(rowDiv);
-                scrollToBottom();
+                // scrollToBottom is handled by the caller (socket.ts) after appendMessage
                 
                 if (isMentioned && !isMine) {
-                    new Audio('assets/notification.mp3').play().catch(() => {});
+                    playNotificationSound();
                 }
                 return;
             }
@@ -384,7 +397,7 @@ export function appendMessage(msg: ChatMessage): void {
     }
 
     if (isMentioned && !isMine) {
-        new Audio('assets/notification.mp3').play().catch(() => {});
+        playNotificationSound();
     }
 
     // Resim context menu
@@ -437,7 +450,7 @@ export function appendMessage(msg: ChatMessage): void {
         });
     });
 
-    setTimeout(() => scrollToBottom(), 10);
+    // scrollToBottom is called by the event handler (socket.ts) after appendMessage
 }
 
 // ── sendMessage ──

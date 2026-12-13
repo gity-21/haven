@@ -233,14 +233,22 @@ function adminOnly(req: Request, res: Response, next: NextFunction): void {
 // Admin: Tüm odaları listele
 app.get('/api/admin/rooms', adminOnly, (_req: Request, res: Response) => {
     try {
-        const rooms = dbWrapper.prepare('SELECT room_key, created_at FROM rooms ORDER BY created_at DESC').all() as Array<{ room_key: string; created_at: string }>;
+        // Single query with LEFT JOIN instead of N+1 per-room COUNT queries
+        const rooms = dbWrapper.prepare(`
+            SELECT r.room_key, r.created_at,
+                   COALESCE(m.cnt, 0) as message_count
+            FROM rooms r
+            LEFT JOIN (
+                SELECT room_key, COUNT(*) as cnt FROM messages GROUP BY room_key
+            ) m ON r.room_key = m.room_key
+            ORDER BY r.created_at DESC
+        `).all() as Array<{ room_key: string; created_at: string; message_count: number }>;
         const roomsWithStats = rooms.map(room => {
-            const msgCount = dbWrapper.prepare('SELECT COUNT(*) as count FROM messages WHERE room_key = ?').get(room.room_key) as { count: number } | undefined;
             const socketsInRoom = io.sockets.adapter.rooms.get(room.room_key);
-            console.log(`[DEBUG] Room ${room.room_key} msgCount:`, msgCount);
             return {
-                ...room,
-                message_count: msgCount ? msgCount.count : 0,
+                room_key: room.room_key,
+                created_at: room.created_at,
+                message_count: room.message_count,
                 online_count: socketsInRoom ? socketsInRoom.size : 0
             };
         });
@@ -340,6 +348,7 @@ export async function startServer(portArg: number | null = null): Promise<Server
             'toggle-reaction': { max: 30, windowMs: 5000 }, // 5 sn'de 30 tepki
             'typing': { max: 20, windowMs: 5000 }, // 5 sn'de 20 yazıyor sinyali
             'edit-message': { max: 15, windowMs: 5000 }, // 5 sn'de 15 düzenleme
+            'vote-poll': { max: 30, windowMs: 5000 }, // 5 sn'de 30 oy
         };
 
         function _rateCheck(eventName: string): boolean {
@@ -417,7 +426,7 @@ export async function startServer(portArg: number | null = null): Promise<Server
             const uploadToken = crypto.randomBytes(16).toString('hex');
             socket.uploadToken = uploadToken;
             global.validUploadTokens.add(uploadToken);
-            setTimeout(() => global.validUploadTokens.delete(uploadToken), 12 * 60 * 60 * 1000);
+            setTimeout(() => global.validUploadTokens.delete(uploadToken), 1 * 60 * 60 * 1000);
             socket.emit('upload-token', uploadToken);
 
             // Eski mesajları sahiplenme ve güncelleme
@@ -578,9 +587,6 @@ export async function startServer(portArg: number | null = null): Promise<Server
             };
 
             io.to(socket.roomKey).emit('new-message', messageData);
-            
-            // Admin panelini güncellemesi için global emit
-            io.emit('admin-stats-update');
         });
 
         // Yazıyor göstergesi

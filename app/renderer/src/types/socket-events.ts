@@ -124,6 +124,26 @@ export interface NewMessageData {
     is_pinned?: boolean | number;
 }
 
+/** Raw message row from DB sent via room-history (snake_case fields) */
+export interface RawHistoryMessage {
+    id: number;
+    room_key: string;
+    username: string;
+    avatar_color: string;
+    profile_pic: string | null;
+    user_id: string | null;
+    content: string;
+    type: string;
+    reply_to: number | null;
+    reply_username: string | null;
+    reply_content: string | null;
+    reactions: string;
+    created_at: string;
+    is_edited: boolean | number;
+    edit_history: string | null;
+    is_pinned: boolean | number;
+}
+
 export interface RingingData {
     callerId: string;
     callerName: string;

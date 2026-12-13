@@ -36,11 +36,21 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    target: 'chrome128',  // Electron 34 Chromium version — skip unnecessary polyfills
+    minify: 'esbuild',    // Faster minification than terser
+    sourcemap: false,     // No sourcemaps in production build
+    chunkSizeWarningLimit: 600,
     rollupOptions: {
       input: {
         login: resolve(__dirname, 'login.html'),
         chat: resolve(__dirname, 'chat.html'),
       },
+      output: {
+        // Split heavy dependencies into separate cacheable chunks
+        manualChunks: {
+          'vendor-socket': ['socket.io-client'],
+        }
+      }
     },
   },
   plugins: [copyStaticAssets()],

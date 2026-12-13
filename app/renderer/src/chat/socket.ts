@@ -16,6 +16,10 @@ import { renderUsersModal } from './ui/users';
 import { updateActiveCallBanner, createMediaElement, setupVolumeMeter, updateScreenShareBadge, enterTheaterMode, exitTheaterMode, isTheaterActive, addCamBubble, removeCamBubble } from './ui/voice-ui';
 import { appendMessage, scrollToBottom, updateStatus, buildReactionsHtml } from './messages';
 import { createPeerConnection, removePeerConnection, joinVoiceRoom, leaveVoiceRoom, rtcConfig, screenSharingPeers } from './voice';
+import type { OnlineUser, UsernameChangedData, VoiceUserData, P2PFileOfferIncoming, P2PFileAnswerIncoming, P2PFileCandidateIncoming, RawHistoryMessage } from '../types/socket-events';
+
+// Cached notification audio — reused across all incoming message notifications
+let _cachedSocketNotifAudio: HTMLAudioElement | null = null;
 
 /**
  * Socket.IO bağlantısını başlatır ve tüm olayları dinler.
@@ -112,7 +116,7 @@ export function connectSocket(): void {
         playRoomLeaveSound();
     });
 
-    state.socket.on('online-users', (users: any[]) => {
+    state.socket.on('online-users', (users: OnlineUser[]) => {
         state.users = users;
         if (el.headerOnlineText) {
             el.headerOnlineText.textContent = `${users.length} ${window.i18n ? window.i18n.t('online_count') : 'Çevrimiçi'}`;
@@ -120,7 +124,7 @@ export function connectSocket(): void {
         renderUsersModal();
     });
 
-    state.socket.on('username-changed', ({ oldUsername, newUsername, avatarColor, profilePic, userId }: any) => {
+    state.socket.on('username-changed', ({ oldUsername, newUsername, avatarColor, profilePic, userId }: UsernameChangedData) => {
         document.querySelectorAll('.message-username').forEach(usernameEl => {
             if (usernameEl.textContent === oldUsername) usernameEl.textContent = newUsername;
         });
@@ -160,18 +164,8 @@ export function connectSocket(): void {
         }
     });
 
-    state.socket.on('admin-stats-update', () => {
-        // Admin paneli açıksa (tab aktif ve settings modal görünür) oda listesini yenile
-        const adminTabBtn = document.getElementById('admin-tab-btn');
-        const settingsModal = document.getElementById('chat-settings-modal');
-        const panelAdmin = document.getElementById('panel-admin');
-        const isAdminPanelVisible = adminTabBtn?.classList.contains('active')
-            && settingsModal && settingsModal.style.display !== 'none'
-            && panelAdmin && panelAdmin.style.display !== 'none';
-        if (isAdminPanelVisible) {
-            import('./ui/admin').then(m => m.loadAdminRooms());
-        }
-    });
+    // Note: admin-stats-update global broadcast removed for performance.
+    // Admin panel refreshes on tab click (setupAdminEvents/loadAdminRooms).
 
     state.socket.on('user-mic-state', ({ userId, isMicOn }: { userId: string, isMicOn: boolean }) => {
         import('./ui/voice-ui').then(m => m.updateMicStatusUI(userId, isMicOn));
@@ -192,7 +186,7 @@ export function connectSocket(): void {
                 badge.remove();
             }
         }
-        
+
         // Update pinned messages state
         // We need the full message object for updatePinnedMessage. We can construct a partial one if needed, or re-fetch history.
         // Or if we already have it rendered:
@@ -212,7 +206,7 @@ export function connectSocket(): void {
     });
 
     // ── Messages ──
-    state.socket.on('new-message', async (msg: any) => {
+    state.socket.on('new-message', async (msg: ChatMessage) => {
         if (el.emptyState) el.emptyState.style.display = 'none';
 
         const readyPromise = getE2EEReadyPromise();
@@ -230,7 +224,11 @@ export function connectSocket(): void {
         if (msg.username !== state.nickname) {
             const isWindowFocused = document.hasFocus() && !document.hidden;
             if (!isWindowFocused) {
-                try { const audio = new Audio('assets/notification.mp3'); audio.play().catch(() => { }); } catch (_e) { /* */ }
+                try {
+                    if (!_cachedSocketNotifAudio) _cachedSocketNotifAudio = new Audio('assets/notification.mp3');
+                    _cachedSocketNotifAudio.currentTime = 0;
+                    _cachedSocketNotifAudio.play().catch(() => { });
+                } catch (_e) { /* */ }
                 if ('Notification' in window && Notification.permission === 'granted') {
                     const notify = new Notification(`Haven: @${msg.username}`, {
                         body: msg.content,
@@ -339,7 +337,7 @@ export function connectSocket(): void {
                         newHtml += ` <span style="font-size:10px; color:var(--text-muted); opacity:0.7; font-style:italic; cursor:pointer;" onclick="window.viewEditHistory('${btoa(encodeURIComponent(data.editHistory))}')" title="Düzenleme Geçmişi">(düzenlendi)</span>`;
                     }
                     textDiv.innerHTML = newHtml;
-                    
+
                     import('./ui/pinned').then(m => m.updatePinnedMessageContent(data.messageId, newHtml));
                 } catch (e) {
                     console.error('Mesaj güncellenirken hata:', e);
@@ -358,13 +356,13 @@ export function connectSocket(): void {
             try {
                 const pollData = JSON.parse(pollBox.getAttribute('data-poll-json') || '{}');
                 let reactionsObj: Record<string, string[]> = {};
-                try { reactionsObj = JSON.parse(reactions); } catch(e) {}
-                
+                try { reactionsObj = JSON.parse(reactions); } catch (e) { }
+
                 let totalVotes = 0;
                 pollData.options.forEach((_opt: string, idx: number) => {
                     totalVotes += (reactionsObj[`pollopt_${idx}`] || []).length;
                 });
-                
+
                 const listContainer = pollBox.querySelector('.poll-options-list');
                 if (listContainer) {
                     Array.from(listContainer.children).forEach((btn: Element, idx: number) => {
@@ -373,29 +371,29 @@ export function connectSocket(): void {
                         const count = voters.length;
                         const pct = totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
                         const isMyVote = voters.includes(state.nickname);
-                        
+
                         const htmlBtn = btn as HTMLElement;
                         htmlBtn.className = `poll-option-btn ${isMyVote ? 'voted' : ''}`;
                         htmlBtn.style.border = `1px solid ${isMyVote ? 'var(--accent-primary)' : 'rgba(255,255,255,0.1)'}`;
-                        
+
                         const bgDiv = htmlBtn.querySelector('.poll-bar-bg') as HTMLElement;
                         if (bgDiv) {
                             bgDiv.style.width = `${pct}%`;
                             bgDiv.style.background = isMyVote ? 'rgba(99,102,241,0.2)' : 'rgba(255,255,255,0.08)';
                         }
-                        
+
                         const countSpan = htmlBtn.querySelector('.poll-count-text') as HTMLElement;
                         if (countSpan) {
                             countSpan.textContent = count > 0 ? `${count} (${pct}%)` : '';
                         }
                     });
                 }
-                
+
                 const footer = pollBox.querySelector('.poll-footer');
                 if (footer) {
                     footer.textContent = `${totalVotes} oy • ${pollData.multiple ? 'Çoklu seçim' : 'Tekli seçim'}`;
                 }
-            } catch(e) { console.error('Anket güncellenirken hata:', e); }
+            } catch (e) { console.error('Anket güncellenirken hata:', e); }
             return; // Normal emoji reaksiyonu olarak çizmeyi atla
         }
 
@@ -423,7 +421,7 @@ export function connectSocket(): void {
     });
 
     // ── Room History ──
-    state.socket.on('room-history', async (messages: any[]) => {
+    state.socket.on('room-history', async (messages: RawHistoryMessage[]) => {
         const readyPromise = getE2EEReadyPromise();
         if (readyPromise) await readyPromise;
 
@@ -441,7 +439,8 @@ export function connectSocket(): void {
                 if (msg.reply_content) msg.reply_content = clientSanitize(msg.reply_content);
             }
 
-            messages.forEach(msg => appendMessage({
+            // Map messages once and reuse for both appendMessage and setPinnedMessages
+            const parsedMsgs = messages.map(msg => ({
                 id: msg.id,
                 roomId: msg.room_key,
                 username: msg.username,
@@ -460,29 +459,11 @@ export function connectSocket(): void {
                 is_pinned: msg.is_pinned
             }));
 
+            parsedMsgs.forEach(msg => appendMessage(msg));
+
             // Pass to pinned messages state
-            import('./ui/pinned').then(m => {
-                const parsedMsgs = messages.map(msg => ({
-                    id: msg.id,
-                    roomId: msg.room_key,
-                    username: msg.username,
-                    content: msg.content,
-                    avatarColor: msg.avatar_color,
-                    profile_pic: msg.profile_pic,
-                    type: msg.type,
-                    reply_to: msg.reply_to,
-                    reply_username: msg.reply_username,
-                    reply_content: msg.reply_content,
-                    reactions: msg.reactions,
-                    created_at: msg.created_at,
-                    user_id: msg.user_id,
-                    is_edited: msg.is_edited,
-                    edit_history: msg.edit_history,
-                    is_pinned: msg.is_pinned
-                }));
-                m.setPinnedMessages(parsedMsgs);
-            });
-            
+            import('./ui/pinned').then(m => m.setPinnedMessages(parsedMsgs));
+
             scrollToBottom();
         } else {
             if (el.emptyState) {
@@ -513,7 +494,7 @@ export function connectSocket(): void {
 
     state.socket.on('call-answered', () => { stopRingtone(); el.modalIncomingCall?.classList.remove('visible'); });
     state.socket.on('call-cancelled', () => { stopRingtone(); el.modalIncomingCall?.classList.remove('visible'); showToast(window.i18n ? window.i18n.t('call_cancelled') : 'Arama iptal edildi.', 'info'); });
-    state.socket.on('active-voice-users', (voiceUsers: any[]) => updateActiveCallBanner(voiceUsers));
+    state.socket.on('active-voice-users', (voiceUsers: VoiceUserData[]) => updateActiveCallBanner(voiceUsers));
 
     state.socket.on('voice-join', async (data: { userId: string; username: string; avatarColor: string; profilePic?: string; isMicOn?: boolean }) => {
         playVoiceJoinSound();
@@ -537,7 +518,7 @@ export function connectSocket(): void {
         if (!voiceState.isInVoice) return;
         let pc = voiceState.peers[senderId];
         if (!pc) {
-            const peer = state.users.find((u: any) => u.id === senderId);
+            const peer = state.users.find((u: OnlineUser) => u.id === senderId);
             createMediaElement(senderId, senderName, peer?.avatarColor || '#6366f1', false, null, peer?.profilePic || null);
             pc = await createPeerConnection(senderId, false);
         }
@@ -588,7 +569,7 @@ export function connectSocket(): void {
     });
 
     // ── P2P File Signals ──
-    state.socket.on('p2p-file-offer', async ({ senderId, senderName, offer, fileMeta }: any) => {
+    state.socket.on('p2p-file-offer', async ({ senderId, senderName, offer, fileMeta }: P2PFileOfferIncoming) => {
         const file = window.pendingP2PFiles ? window.pendingP2PFiles[fileMeta.fileId] : null;
         if (!file) return;
 
@@ -642,13 +623,13 @@ export function connectSocket(): void {
         state.socket!.emit('p2p-file-answer', { targetId: senderId, answer, fileId: fileMeta.fileId });
     });
 
-    state.socket.on('p2p-file-answer', async ({ senderId, answer, fileId }: any) => {
+    state.socket.on('p2p-file-answer', async ({ senderId, answer, fileId }: P2PFileAnswerIncoming) => {
         window.p2pConnections = window.p2pConnections || {};
         const pc = window.p2pConnections[fileId];
         if (pc) { try { await pc.setRemoteDescription(new RTCSessionDescription(answer)); } catch (e) { console.error(e); } }
     });
 
-    state.socket.on('p2p-file-candidate', async ({ senderId, candidate, fileId }: any) => {
+    state.socket.on('p2p-file-candidate', async ({ senderId, candidate, fileId }: P2PFileCandidateIncoming) => {
         window.p2pConnections = window.p2pConnections || {};
         const pc = window.p2pConnections[fileId] || window.p2pConnections[fileId + '_' + senderId];
         if (pc) { try { await pc.addIceCandidate(new RTCIceCandidate(candidate)); } catch (e) { console.error(e); } }

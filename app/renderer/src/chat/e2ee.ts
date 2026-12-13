@@ -105,8 +105,12 @@ export async function encryptMessage(text: string): Promise<string> {
         combined.set(iv, 0);
         combined.set(encryptedBytes, iv.length);
 
+        // Convert to base64 using chunked approach (avoids O(n²) string concatenation)
+        const CHUNK_SIZE = 8192;
         let binary = '';
-        combined.forEach(b => binary += String.fromCharCode(b));
+        for (let i = 0; i < combined.length; i += CHUNK_SIZE) {
+            binary += String.fromCharCode(...combined.subarray(i, i + CHUNK_SIZE));
+        }
         return window.btoa(binary);
     } catch (e) {
         console.error('Şifreleme hatası:', e);

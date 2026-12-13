@@ -1,6 +1,7 @@
 import { state } from '../state';
 import { el } from '../elements';
 import { escapeHtml } from '../utils';
+import type { OnlineUser } from '../../types/socket-events';
 
 let popupActive = false;
 let selectedIndex = 0;
@@ -75,7 +76,7 @@ export function initMentions(): void {
     });
 }
 
-function showPopup(users: any[], popup: HTMLElement, input: HTMLTextAreaElement) {
+function showPopup(users: OnlineUser[], popup: HTMLElement, input: HTMLTextAreaElement) {
     popup.innerHTML = '';
     selectedIndex = 0;
 

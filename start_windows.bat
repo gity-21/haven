@@ -19,7 +19,7 @@ echo [WAIT] Eski islemler temizleniyor...
 taskkill /F /IM cloudflared.exe /T >nul 2>&1
 taskkill /F /IM electron.exe /T >nul 2>&1
 timeout /t 2 /nobreak >nul
-
+    
 :: Veri klasoru kontrolu
 if not exist data mkdir data
 

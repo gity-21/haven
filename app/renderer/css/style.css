@@ -3798,3 +3798,30 @@ html[data-theme="hacker"] .room-sidebar-item.active {
         height: 18px;
     }
 }
+
+/* ── GPU Compositing Hints ──
+ * Promotes frequently animated / scrolled elements to own compositing layer
+ * to reduce layout thrashing and improve rendering performance.
+ */
+
+/* Scroll container — hint for frequent scroll-position changes */
+.chat-messages {
+    will-change: scroll-position;
+    -webkit-overflow-scrolling: touch;
+}
+
+/* Message group — animated on entry (messageSlideIn) and has hover transitions */
+.message-group {
+    will-change: transform, opacity;
+}
+
+/* Hover toolbar — toggled on hover, benefits from pre-composited layer */
+.msg-row-wrapper .row-hover-toolbar {
+    will-change: opacity, transform;
+}
+
+/* Modal overlays — opacity/transform transitions on open/close */
+.modal-overlay,
+.modal-content {
+    will-change: opacity, transform;
+}

@@ -90,9 +90,8 @@ function setupEventListeners(): void {
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             sendMessage();
-        } else {
-            handleTyping();
         }
+        // Typing indicator is handled by the 'input' event listener below (with throttle)
     });
 
     el.btnSelfDestruct?.addEventListener('click', () => {
@@ -120,13 +119,13 @@ function setupEventListeners(): void {
     el.messageInput?.addEventListener('input', () => {
         if (!state.socket) return;
         const now = Date.now();
-        if (!(state as any)._lastTypingEmit || now - (state as any)._lastTypingEmit > 1500) {
-            (state as any)._lastTypingEmit = now;
+        if (!state._lastTypingEmit || now - state._lastTypingEmit > 1500) {
+            state._lastTypingEmit = now;
             state.socket.emit('typing', { isTyping: true });
         }
-        clearTimeout((state as any)._typingTimeout);
-        (state as any)._typingTimeout = setTimeout(() => {
-            (state as any)._lastTypingEmit = 0;
+        clearTimeout(state._typingTimeout);
+        state._typingTimeout = setTimeout(() => {
+            state._lastTypingEmit = 0;
             state.socket!.emit('typing', { isTyping: false });
         }, 1000);
     });

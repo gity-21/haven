@@ -63,6 +63,18 @@ function saveToDisk(): void {
     }
 }
 
+// Debounced save: coalesces rapid writes (e.g. burst of messages)
+let _debounceSaveTimer: ReturnType<typeof setTimeout> | null = null;
+const DEBOUNCE_SAVE_MS = 2000; // 2 seconds
+
+function debouncedSave(): void {
+    if (_debounceSaveTimer) clearTimeout(_debounceSaveTimer);
+    _debounceSaveTimer = setTimeout(() => {
+        _debounceSaveTimer = null;
+        saveToDisk();
+    }, DEBOUNCE_SAVE_MS);
+}
+
 // Her 30 saniyede bir otomatik kaydet
 let saveInterval: ReturnType<typeof setInterval> | null = null;
 
@@ -123,11 +135,11 @@ function createBetterSqlite3Wrapper(db: SqlJsDatabase): DatabaseWrapper {
                     try {
                         db.run(sql, flatParams.length > 0 ? flatParams as initSqlJs.BindParams : undefined);
                         isDirty = true;
-                        // Kaydetmeden ÖNCE ID ve değişiklik sayısını al!
+                        // Get ID and change count BEFORE any potential save
                         const changes = db.getRowsModified();
                         const insertId = getLastInsertRowId(db);
-                        // Hemen kaydet (veri kaybını önlemek için)
-                        saveToDisk();
+                        // Schedule a debounced save instead of blocking on every write
+                        debouncedSave();
                         return {
                             changes: changes,
                             lastInsertRowid: insertId
@@ -141,7 +153,7 @@ function createBetterSqlite3Wrapper(db: SqlJsDatabase): DatabaseWrapper {
         exec(sql: string): void {
             db.run(sql);
             isDirty = true;
-            saveToDisk();
+            debouncedSave();
         },
         pragma(pragmaStr: string): void {
             // sql.js'de PRAGMA ifadelerini doğrudan çalıştır
@@ -219,6 +231,11 @@ export async function initializeDatabase(): Promise<DatabaseWrapper> {
         CREATE INDEX IF NOT EXISTS idx_messages_room
             ON messages(room_key, created_at DESC)
     `);
+
+    // Additional indexes for frequently-queried columns
+    sqliteDb.run(`CREATE INDEX IF NOT EXISTS idx_messages_user_secret ON messages(user_secret, room_key)`);
+    sqliteDb.run(`CREATE INDEX IF NOT EXISTS idx_messages_id_room ON messages(id, room_key)`);
+    sqliteDb.run(`CREATE INDEX IF NOT EXISTS idx_messages_profile_pic ON messages(profile_pic, room_key)`);
 
     isDirty = true;
     saveToDisk();
